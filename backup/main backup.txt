@@ -1,0 +1,215 @@
+package com.example.thuvien
+
+import android.database.sqlite.SQLiteDatabase
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.thuvien.ui.theme.ThuVienTheme
+
+// Role người dùng
+enum class UserRole { GUEST, ADMIN }
+
+// Model Book
+data class Book(val id: String, val title: String, val author: String)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // Khởi tạo DatabaseHelper
+        val dbHelper = DatabaseHelper(this)
+        dbHelper.checkAndCopyDatabase()
+
+        enableEdgeToEdge()
+        setContent {
+            ThuVienTheme {
+
+                // --- State quản lý người dùng và sách ---
+                var currentUserRole by remember { mutableStateOf(UserRole.GUEST) }
+                var currentUserName by remember { mutableStateOf("") }
+                var bookList by remember { mutableStateOf(dbHelper.getAllBooks()) }
+
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    floatingActionButton = {
+                        if (currentUserRole == UserRole.ADMIN) {
+                            FloatingActionButton(onClick = { /* Thêm sách */ }) {
+                                Icon(Icons.Default.Add, contentDescription = null)
+                            }
+                        }
+                    }
+                ) { innerPadding ->
+                    LibraryHomeScreen(
+                        modifier = Modifier.padding(innerPadding),
+                        books = bookList,
+                        userRole = currentUserRole,
+                        userName = currentUserName,
+                        dbHelper = dbHelper,
+                        onRoleChange = { role, name ->
+                            currentUserRole = role
+                            currentUserName = name
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun LibraryHomeScreen(
+    modifier: Modifier = Modifier,
+    books: List<Book>,
+    userRole: UserRole,
+    userName: String,
+    dbHelper: DatabaseHelper,
+    onRoleChange: (UserRole, String) -> Unit
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    var showLoginDialog by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+
+    val filteredBooks = books.filter {
+        it.title.contains(searchQuery, ignoreCase = true)
+    }
+
+    Column(modifier = modifier.fillMaxSize().padding(16.dp)) {
+
+        // --- HEADER ---
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (userRole == UserRole.GUEST) "THƯ VIỆN SỐ" else "Chào, $userName",
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (userRole == UserRole.ADMIN) Color.Red else MaterialTheme.colorScheme.primary
+            )
+
+            // Nút login / logout
+            IconButton(
+                onClick = {
+                    if (userRole == UserRole.GUEST) {
+                        showLoginDialog = true
+                    } else {
+                        // Logout
+                        onRoleChange(UserRole.GUEST, "")
+                        Toast.makeText(context, "Đã đăng xuất", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            ) {
+                Icon(
+                    imageVector = if (userRole == UserRole.GUEST) Icons.Default.AccountCircle else Icons.Default.Logout,
+                    contentDescription = null,
+                    modifier = Modifier.size(40.dp),
+                    tint = if (userRole != UserRole.GUEST) Color.Green else Color.Gray
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // --- SEARCH ---
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text("Tìm kiếm sách...") },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            shape = RoundedCornerShape(12.dp)
+        )
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        // --- DANH SÁCH SÁCH ---
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            items(filteredBooks) { book ->
+                BookCard(book = book, isAdmin = userRole == UserRole.ADMIN)
+            }
+        }
+    }
+
+    // --- LOGIN DIALOG ---
+    if (showLoginDialog) {
+        var userTxt by remember { mutableStateOf("") }
+        var passTxt by remember { mutableStateOf("") }
+
+        AlertDialog(
+            onDismissRequest = { showLoginDialog = false },
+            title = { Text("Đăng nhập") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = userTxt,
+                        onValueChange = { userTxt = it },
+                        label = { Text("Tài khoản") }
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = passTxt,
+                        onValueChange = { passTxt = it },
+                        label = { Text("Mật khẩu") },
+                        visualTransformation = PasswordVisualTransformation()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val role = dbHelper.checkLogin(userTxt.trim(), passTxt.trim())
+                    if (dbHelper.isValidUser(userTxt.trim(), passTxt.trim())) {
+                        // login thành công, bất kể GUEST hay ADMIN
+                        onRoleChange(role, userTxt.trim())
+                        showLoginDialog = false
+                        Toast.makeText(context, "Chào mừng $userTxt", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(context, "Sai tài khoản/mật khẩu", Toast.LENGTH_SHORT).show()
+                    }
+                }) { Text("OK") }
+            }
+        )
+    }
+}
+
+@Composable
+fun BookCard(book: Book, isAdmin: Boolean) {
+    Card(modifier = Modifier.fillMaxWidth().height(if (isAdmin) 240.dp else 200.dp)) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Box(modifier = Modifier.fillMaxWidth().weight(1f).background(Color.LightGray))
+            Text(text = book.title, fontWeight = FontWeight.Bold)
+            Text(text = book.author, fontSize = 12.sp)
+            if (isAdmin) {
+                Row {
+                    IconButton(onClick = { /* Edit */ }) { Icon(Icons.Default.Edit, contentDescription = null) }
+                    IconButton(onClick = { /* Delete */ }) { Icon(Icons.Default.Delete, contentDescription = null) }
+                }
+            }
+        }
+    }
+}
